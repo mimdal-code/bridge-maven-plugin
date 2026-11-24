@@ -1,0 +1,8 @@
+unknown:
+  goal: build
+  phase: package
+  enabled: true
+  debug: false
+
+  target:
+    output: target

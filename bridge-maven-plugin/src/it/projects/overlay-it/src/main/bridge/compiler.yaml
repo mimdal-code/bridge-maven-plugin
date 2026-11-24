@@ -1,0 +1,16 @@
+plugin:
+  groupId: org.apache.maven.plugins
+  artifactId: maven-compiler-plugin
+  version: 3.13.0
+  enabled: true
+  goal: compile
+  phase: compile
+
+debug: false
+
+tag:
+  - compiler
+
+target:
+  configuration:
+    release: 21

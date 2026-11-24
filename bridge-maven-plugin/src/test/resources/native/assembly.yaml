@@ -1,0 +1,13 @@
+assembly:
+  goal: single
+  phase: package
+  enabled: true
+
+  debug: false
+
+  tag:
+    - distribution
+
+  target:
+    descriptorRef:
+      - jar-with-dependencies

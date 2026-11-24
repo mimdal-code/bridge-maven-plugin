@@ -1,0 +1,12 @@
+compiler:
+  goal: compile
+  phase: compile
+  enabled: true
+  debug: false
+
+  tag:
+    - compiler
+
+  target:
+    release: 21
+    encoding: UTF-8

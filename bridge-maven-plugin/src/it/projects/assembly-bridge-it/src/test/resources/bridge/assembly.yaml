@@ -1,0 +1,22 @@
+plugin:
+  groupId: org.apache.maven.plugins
+  artifactId: maven-assembly-plugin
+  version: 3.7.1
+  enabled: true
+  goal: single
+  phase: package
+
+debug: false
+
+bridge:
+  reference:
+    - _assembly-ref.yaml
+
+target:
+  configuration:
+    inlineDescriptor:
+      - id: application
+        format:
+          - zip
+        dependencySet:
+          - ref:runtimeDependency

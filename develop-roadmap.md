@@ -920,7 +920,6 @@ public class AssemblySingleMojo extends AbstractMojo {
             .goal("single")
             .namespace("assembly")
             .path(bridgePath)
-            .phase(bridgePhase)
             .tag(bridgeTag)
             .debug(bridgeDebug)
             .build();

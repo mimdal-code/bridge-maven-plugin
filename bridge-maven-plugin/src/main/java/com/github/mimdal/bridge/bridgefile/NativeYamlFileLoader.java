@@ -37,6 +37,12 @@ public final class NativeYamlFileLoader {
     public NativeYamlFile loadFile(Path path) {
         Map<String, Object> root = readYaml(path);
 
+        if (root.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Native bridge file must contain a root namespace: " + path
+            );
+        }
+
         if (root.size() != 1) {
             throw new IllegalArgumentException(
                     "Native bridge file must contain exactly one root namespace: "
@@ -48,6 +54,12 @@ public final class NativeYamlFileLoader {
 
         String namespace = rootEntry.getKey();
 
+        if (namespace == null || namespace.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Native bridge root namespace must not be blank: " + path
+            );
+        }
+
         if (!(rootEntry.getValue() instanceof Map<?, ?> rawSection)) {
             throw new IllegalArgumentException(
                     "Native bridge namespace must be a YAML mapping: " + path
@@ -57,8 +69,30 @@ public final class NativeYamlFileLoader {
         @SuppressWarnings("unchecked")
         Map<String, Object> section = (Map<String, Object>) rawSection;
 
+        String title = text(section, "title");
+
+        if (title.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'title' in native bridge file: " + path
+            );
+        }
+
         String goal = text(section, "goal");
+
+        if (goal.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'goal' in native bridge file: " + path
+            );
+        }
+
         String phase = text(section, "phase");
+
+        if (phase.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'phase' in native bridge file: " + path
+            );
+        }
+
         boolean enabled = bool(section, "enabled", true);
         List<String> tags = strings(section, "tag");
 
@@ -69,6 +103,7 @@ public final class NativeYamlFileLoader {
         return new NativeYamlFile(
                 path,
                 namespace,
+                title,
                 goal,
                 phase,
                 enabled,

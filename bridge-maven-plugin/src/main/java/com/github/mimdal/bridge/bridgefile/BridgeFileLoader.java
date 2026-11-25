@@ -1,6 +1,5 @@
 package com.github.mimdal.bridge.bridgefile;
 
-import com.github.mimdal.bridge.error.BridgeException;
 import org.yaml.snakeyaml.Yaml;
 
 import java.io.IOException;
@@ -12,18 +11,6 @@ import java.util.*;
 import java.util.stream.Stream;
 
 public final class BridgeFileLoader {
-
-    private final ReferenceResolver referenceResolver;
-
-    public BridgeFileLoader() {
-        this(new ReferenceResolver(Map.of()));
-    }
-
-    public BridgeFileLoader(ReferenceResolver referenceResolver) {
-        this.referenceResolver = referenceResolver == null
-                ? new ReferenceResolver(Map.of())
-                : referenceResolver;
-    }
 
     public List<BridgeFile> load(Path bridgePath) {
         if (bridgePath == null || !Files.exists(bridgePath)) {
@@ -39,7 +26,7 @@ public final class BridgeFileLoader {
                     .forEach(path -> files.addAll(loadFile(path)));
         } catch (IOException e) {
             throw new UncheckedIOException(
-                    "Unable to load bridge files from: " + bridgePath,
+                    "Unable to load Bridge files from: " + bridgePath,
                     e
             );
         }
@@ -50,24 +37,83 @@ public final class BridgeFileLoader {
     public List<BridgeFile> loadFile(Path path) {
         Map<String, Object> root = readYaml(path);
 
-        if (!root.containsKey("plugin")) {
-            throw new BridgeException("Missing required root 'plugin'");
+        if (root.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Bridge file must contain exactly one root namespace: " + path
+            );
         }
 
-        Map<String, Object> pluginSection = section(root, "plugin");
-        Map<String, Object> target = section(root, "target");
+        if (root.size() != 1) {
+            throw new IllegalArgumentException(
+                    "Bridge file must contain exactly one root namespace: " + path
+            );
+        }
 
-        String groupId = text(pluginSection, "groupId");
-        String artifactId = text(pluginSection, "artifactId");
-        String version = text(pluginSection, "version");
-        String goal = text(pluginSection, "goal");
-        String phase = text(pluginSection, "phase");
+        Map.Entry<String, Object> rootEntry = root.entrySet().iterator().next();
 
-        boolean enabled = bool(pluginSection, "enabled", true);
-        boolean debug = bool(root, "debug", false);
-        List<String> tags = strings(root, "tag");
+        String artifactId = rootEntry.getKey();
 
-        PluginSection plugin = new PluginSection(
+        if (!(rootEntry.getValue() instanceof Map<?, ?> rawSection)) {
+            throw new IllegalArgumentException(
+                    "Bridge namespace '" + artifactId
+                            + "' must be a YAML mapping: " + path
+            );
+        }
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> section = (Map<String, Object>) rawSection;
+
+        String groupId = text(section, "groupId");
+
+        if (groupId.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'groupId' for plugin '"
+                            + artifactId + "' in Bridge file: " + path
+            );
+        }
+
+        String version = text(section, "version");
+
+        if (version.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'version' for plugin '"
+                            + artifactId + "' in Bridge file: " + path
+            );
+        }
+
+        String title = text(section, "title");
+
+        if (title.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'title' in Bridge file: " + path
+            );
+        }
+
+        String goal = text(section, "goal");
+
+        if (goal.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'goal' in Bridge file: " + path
+            );
+        }
+
+        String phase = text(section, "phase");
+
+        if (phase.isBlank()) {
+            throw new IllegalArgumentException(
+                    "Missing required field 'phase' in Bridge file: " + path
+            );
+        }
+
+        String order = text(section, "order");
+        boolean enabled = bool(section, "enabled", true);
+        List<String> tags = strings(section, "tags");
+
+        Map<String, Object> target = normalize(
+                section(section, "target")
+        );
+
+        PluginSection pluginSection = new PluginSection(
                 groupId,
                 artifactId,
                 version,
@@ -76,15 +122,50 @@ public final class BridgeFileLoader {
                 phase
         );
 
-        return List.of(new BridgeFile(
+        BridgeFile bridgeFile = new BridgeFile(
                 path,
-                plugin,
-                debug,
+                pluginSection,
+                false,
                 tags,
-                root,
                 target,
-                Map.of()
+                Map.of(),
+                Map.of(),
+                title,
+                artifactId,
+                order
+        );
+
+        return List.of(bridgeFile);
+    }
+
+    private Map<String, Object> normalize(Map<String, Object> target) {
+        Map<String, Object> result = new LinkedHashMap<>();
+
+        target.forEach((name, value) -> result.put(
+                name,
+                normalizeValue(value)
         ));
+
+        return result;
+    }
+
+    private Object normalizeValue(Object value) {
+        if (value instanceof Map<?, ?> map) {
+            Map<String, Object> result = new LinkedHashMap<>();
+
+            map.forEach((name, child) -> result.put(
+                    String.valueOf(name),
+                    normalizeValue(child)
+            ));
+
+            return result;
+        }
+
+        if (value instanceof List<?> list && list.size() == 1) {
+            return normalizeValue(list.getFirst());
+        }
+
+        return value;
     }
 
     private Map<String, Object> readYaml(Path path) {
@@ -109,7 +190,7 @@ public final class BridgeFileLoader {
             return result;
         } catch (IOException e) {
             throw new UncheckedIOException(
-                    "Unable to read bridge file: " + path,
+                    "Unable to read Bridge file: " + path,
                     e
             );
         }

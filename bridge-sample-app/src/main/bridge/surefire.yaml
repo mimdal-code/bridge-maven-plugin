@@ -1,0 +1,12 @@
+surefire:
+  goal: test
+  phase: test
+  enabled: true
+  tags:
+    - fast
+    - local
+  target:
+    includes:
+      - "**/*XXXTestXXX.java"
+    excludes:
+      - "**/*IT.java"

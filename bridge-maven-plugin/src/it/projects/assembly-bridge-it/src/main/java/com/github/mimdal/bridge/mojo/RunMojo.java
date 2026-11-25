@@ -2,10 +2,9 @@ package com.github.mimdal.bridge.mojo;
 
 import com.github.mimdal.bridge.bridgefile.BridgeFile;
 import com.github.mimdal.bridge.bridgefile.BridgeFileLoader;
-import com.github.mimdal.bridge.bridgefile.ExecutionPolicyReader;
 import com.github.mimdal.bridge.bridgefile.PhaseMatcher;
 import com.github.mimdal.bridge.bridgefile.TagSelector;
-import com.github.mimdal.bridge.execution.ExecutionPolicy;
+import com.github.mimdal.bridge.execution.TargetSelectionPolicy;
 import com.github.mimdal.bridge.execution.TargetMojoInvoker;
 import com.github.mimdal.bridge.serialization.XmlConfigurationBuilder;
 import com.github.mimdal.bridge.target.TargetPluginResolver;

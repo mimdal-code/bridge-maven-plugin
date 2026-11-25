@@ -2,156 +2,250 @@ package com.github.mimdal.bridge.mojo;
 
 import com.github.mimdal.bridge.bridgefile.BridgeFile;
 import com.github.mimdal.bridge.bridgefile.BridgeFileLoader;
-import com.github.mimdal.bridge.invocation.BuildPluginManagerInvoker;
-import com.github.mimdal.bridge.serialization.SerializationRuleReader;
-import com.github.mimdal.bridge.serialization.SerializationRules;
-import com.github.mimdal.bridge.serialization.XmlConfigurationBuilder;
+import com.github.mimdal.bridge.bridgefile.PluginSection;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Plugin;
+import org.apache.maven.model.PluginExecution;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.BuildPluginManager;
+import org.apache.maven.plugin.MojoExecution;
 import org.apache.maven.plugin.MojoExecutionException;
-import org.apache.maven.plugin.MojoFailureException;
 import org.apache.maven.plugins.annotations.Component;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.project.MavenProject;
+import org.codehaus.plexus.util.StringUtils;
 
-import java.nio.file.Path;
-import java.util.List;
-import java.util.Optional;
+import java.io.File;
+import java.util.*;
+
+import static org.twdata.maven.mojoexecutor.MojoExecutor.*;
 
 @Mojo(
         name = "run",
-        requiresProject = true,
-        aggregator = true
+        threadSafe = true
 )
-public final class RunMojo extends AbstractMojo {
+public class RunMojo extends AbstractMojo {
 
-    @Parameter(
-            defaultValue = "${project}",
-            required = true,
-            readonly = true
-    )
+    private static final String DEFAULT_BRIDGE_DIRECTORY = "src/main/bridge";
+
+    @Component
     private MavenProject project;
 
-    @Parameter(
-            defaultValue = "${session}",
-            required = true,
-            readonly = true
-    )
+    @Component
     private MavenSession session;
 
     @Component
-    private BuildPluginManager buildPluginManager;
+    private BuildPluginManager pluginManager;
 
-    @Parameter(
-            property = "bridge.path",
-            defaultValue = "src/main/bridge"
-    )
-    private String bridgePath;
+    @Parameter(defaultValue = "${mojoExecution}", readonly = true)
+    private MojoExecution mojoExecution;
 
-    @Parameter(
-            property = "bridge.tags"
-    )
-    private List<String> tags;
+    @Parameter(property = "bridge.directory", defaultValue = DEFAULT_BRIDGE_DIRECTORY)
+    private String bridgeDirectory;
 
-    @Parameter(
-            property = "bridge.phase"
-    )
-    private String phase;
+    private final BridgeFileLoader bridgeFileLoader = new BridgeFileLoader();
 
     @Override
-    public void execute() throws MojoExecutionException, MojoFailureException {
-        Path bridgeDirectory = Path.of(bridgePath);
+    public void execute() throws MojoExecutionException {
+        String executionPhase = currentPhase();
 
-        BridgeFileLoader loader = new BridgeFileLoader();
-        List<BridgeFile> files = loader.load(bridgeDirectory);
-
-        if (files.isEmpty()) {
-            getLog().info("No bridge files found in: " + bridgeDirectory);
-
+        if (StringUtils.isBlank(executionPhase)) {
+            getLog().warn("Unable to determine the Maven lifecycle phase for Bridge execution '"
+                    + mojoExecution.getExecutionId() + "'");
             return;
         }
 
-        SerializationRuleReader ruleReader = new SerializationRuleReader();
-        SerializationRules rules = ruleReader.read(
-                bridgeDirectory.resolve("serialization-rules.yaml")
-        );
+        File bridgeDir = new File(project.getBasedir(), bridgeDirectory);
 
-        BuildPluginManagerInvoker invoker = new BuildPluginManagerInvoker(
-                session,
-                buildPluginManager
-        );
+        if (!bridgeDir.exists() || !bridgeDir.isDirectory()) {
+            getLog().info("No Bridge directory found: " + bridgeDir.getPath());
+            return;
+        }
 
-        for (BridgeFile file : files) {
-            if (!file.plugin().enabled()) {
-                continue;
-            }
+        List<BridgeFile> bridgeFiles = bridgeFileLoader.load(bridgeDir.toPath());
 
-            if (tags != null && !tags.isEmpty() && !file.tags().isEmpty()) {
-                boolean selected = file.tags().stream()
-                        .anyMatch(tags::contains);
+        List<BridgeFile> phaseTargets = bridgeFiles.stream()
+                .filter(bridgeFile -> executionPhase.equals(phaseOf(bridgeFile)))
+                .sorted(Comparator.comparing(RunMojo::orderOf))
+                .toList();
 
-                if (!selected) {
-                    continue;
-                }
-            }
+        if (phaseTargets.isEmpty()) {
+            getLog().info("No Bridge targets for phase '" + executionPhase + "'");
+            return;
+        }
 
-            if (phase != null && !phase.isBlank()) {
-                String configuredPhase = file.plugin().phase();
+        logTargets(executionPhase, phaseTargets);
 
-                if (!phase.equals(configuredPhase)) {
-                    continue;
-                }
-            }
-
-            Plugin plugin = resolvePlugin(file, project);
-
-            XmlConfigurationBuilder builder = new XmlConfigurationBuilder(rules);
-
-            invoker.invoke(
-                    project,
-                    plugin,
-                    file.plugin().goal(),
-                    builder.build(file.target())
-            );
-
-            getLog().info(
-                    "Executed "
-                            + plugin.getGroupId()
-                            + ":"
-                            + plugin.getArtifactId()
-                            + ":"
-                            + file.plugin().goal()
-            );
+        for (BridgeFile bridgeFile : phaseTargets) {
+            runBridgeFile(bridgeFile, executionPhase);
         }
     }
 
-    private Plugin resolvePlugin(BridgeFile file, MavenProject project) {
-        String groupId = file.plugin().groupId();
-        String artifactId = file.plugin().artifactId();
+    private void runBridgeFile(BridgeFile bridgeFile, String executionPhase)
+            throws MojoExecutionException {
 
-        Optional<Plugin> existing = project.getBuildPlugins().stream()
-                .filter(candidate -> groupId.equals(candidate.getGroupId()))
-                .filter(candidate -> artifactId.equals(candidate.getArtifactId()))
+        PluginSection plugin = bridgeFile.plugin();
+        String targetId = goalOf(bridgeFile) + ": " + bridgeFile.title();
+
+        if (!enabledOf(bridgeFile)) {
+            getLog().info("Skipped bridge-" + executionPhase + " [" + targetId + "]: disabled");
+            return;
+        }
+
+        getLog().info("Starting bridge-" + executionPhase + " [" + targetId + "]");
+
+        try {
+            executeMojo(
+                    plugin(
+                            groupId(plugin.groupId()),
+                            artifactId(plugin.artifactId()),
+                            version(plugin.version())
+                    ),
+                    goal(goalOf(bridgeFile)),
+                    configuration(toElements(bridgeFile.target())),
+                    executionEnvironment(
+                            project,
+                            session,
+                            pluginManager
+                    )
+            );
+        } catch (MojoExecutionException exception) {
+            throw new MojoExecutionException(
+                    "Unable to execute mojo: " + exception.getMessage(),
+                    exception
+            );
+        }
+
+        getLog().info("Completed bridge-" + executionPhase + " [" + targetId + "]");
+    }
+
+    private void logTargets(String executionPhase, List<BridgeFile> targets) {
+        getLog().info("Bridge targets for phase '" + executionPhase + "':");
+
+        int index = 1;
+
+        for (BridgeFile bridgeFile : targets) {
+            getLog().info(index++ + ". " + describeTarget(bridgeFile));
+        }
+    }
+
+    private String describeTarget(BridgeFile bridgeFile) {
+        PluginSection plugin = bridgeFile.plugin();
+
+        return bridgeFile.title()
+                + " | plugin=" + plugin.groupId()
+                + ":" + plugin.artifactId()
+                + ":" + plugin.version()
+                + " | goal=" + goalOf(bridgeFile)
+                + " | phase=" + phaseOf(bridgeFile)
+                + " | order=" + orderOf(bridgeFile)
+                + " | enabled=" + enabledOf(bridgeFile)
+                + " | tags=" + bridgeFile.tags();
+    }
+
+    private String currentPhase() {
+        String executionId = mojoExecution.getExecutionId();
+
+        return findBridgePlugin()
+                .flatMap(bridgePlugin -> findExecution(bridgePlugin, executionId))
+                .map(PluginExecution::getPhase)
+                .orElse(null);
+    }
+
+    private Optional<Plugin> findBridgePlugin() {
+        String groupId = mojoExecution.getGroupId();
+        String artifactId = mojoExecution.getArtifactId();
+
+        return project.getBuild().getPlugins().stream()
+                .filter(plugin -> groupId.equals(plugin.getGroupId()))
+                .filter(plugin -> artifactId.equals(plugin.getArtifactId()))
                 .findFirst();
+    }
 
-        if (existing.isPresent()) {
-            return existing.get();
+    private Optional<PluginExecution> findExecution(Plugin bridgePlugin, String executionId) {
+        return bridgePlugin.getExecutions().stream()
+                .filter(execution -> executionId.equals(execution.getId()))
+                .findFirst();
+    }
+
+    private static String phaseOf(BridgeFile bridgeFile) {
+        return bridgeFile.plugin().phase();
+    }
+
+    private static String goalOf(BridgeFile bridgeFile) {
+        return bridgeFile.plugin().goal();
+    }
+
+    private static boolean enabledOf(BridgeFile bridgeFile) {
+        return bridgeFile.plugin().enabled();
+    }
+
+    private static String orderOf(BridgeFile bridgeFile) {
+        String order = bridgeFile.order();
+
+        if (order == null || order.isBlank()) {
+            return "0";
         }
 
-        Plugin plugin = new Plugin();
+        return order;
+    }
 
-        plugin.setGroupId(groupId);
-        plugin.setArtifactId(artifactId);
-
-        String version = file.plugin().version();
-
-        if (version != null && !version.isBlank()) {
-            plugin.setVersion(version);
+    private Element[] toElements(Map<String, Object> target) {
+        if (target == null || target.isEmpty()) {
+            return new Element[0];
         }
 
-        return plugin;
+        List<Element> elements = new ArrayList<>();
+
+        for (Map.Entry<String, Object> entry : target.entrySet()) {
+            elements.add(toElement(entry.getKey(), entry.getValue()));
+        }
+
+        return elements.toArray(new Element[0]);
+    }
+
+    private Element toElement(String name, Object value) {
+        if (value instanceof Map<?, ?> nestedMap) {
+            List<Element> children = new ArrayList<>();
+
+            for (Map.Entry<?, ?> entry : nestedMap.entrySet()) {
+                children.add(toElement(String.valueOf(entry.getKey()), entry.getValue()));
+            }
+
+            return new Element(name, children.toArray(new Element[0]));
+        }
+
+        if (value instanceof List<?> values) {
+            List<Element> children = new ArrayList<>();
+
+            for (Object item : values) {
+                children.add(toElement(singularName(name), item));
+            }
+
+            return new Element(name, children.toArray(new Element[0]));
+        }
+
+        return new Element(name, String.valueOf(value));
+    }
+
+    private String singularName(String name) {
+        if (name.endsWith("ies")) {
+            return name.substring(0, name.length() - 3) + "y";
+        }
+
+        if (name.endsWith("ses")
+                || name.endsWith("xes")
+                || name.endsWith("zes")
+                || name.endsWith("ches")
+                || name.endsWith("shes")) {
+            return name.substring(0, name.length() - 2);
+        }
+
+        if (name.endsWith("s")) {
+            return name.substring(0, name.length() - 1);
+        }
+
+        return name;
     }
 }

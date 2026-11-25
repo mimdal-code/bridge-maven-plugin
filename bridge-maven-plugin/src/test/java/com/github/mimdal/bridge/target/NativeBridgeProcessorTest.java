@@ -23,6 +23,7 @@ final class NativeBridgeProcessorTest {
         NativeYamlFile file = new NativeYamlFile(
                 Path.of("assembly.yaml"),
                 "assembly",
+                "release-package",
                 "single",
                 "package",
                 true,
@@ -53,6 +54,7 @@ final class NativeBridgeProcessorTest {
         NativeYamlFile file = new NativeYamlFile(
                 Path.of("unknown.yaml"),
                 "unknown",
+                "unknown-target",
                 "run",
                 "package",
                 true,
@@ -75,6 +77,7 @@ final class NativeBridgeProcessorTest {
         NativeYamlFile file = new NativeYamlFile(
                 Path.of("assembly.yaml"),
                 "assembly",
+                "release-package",
                 "unsupported-goal",
                 "package",
                 true,

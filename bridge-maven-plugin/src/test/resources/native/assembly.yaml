@@ -1,4 +1,5 @@
 assembly:
+  title: assembly-package
   goal: single
   phase: package
   enabled: true

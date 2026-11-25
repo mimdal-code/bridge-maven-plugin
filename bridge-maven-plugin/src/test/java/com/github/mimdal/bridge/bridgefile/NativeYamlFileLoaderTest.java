@@ -21,6 +21,7 @@ final class NativeYamlFileLoaderTest {
 
         Files.writeString(file, """
             assembly:
+              title: release-package
               goal: single
               phase: package
               enabled: true
@@ -41,6 +42,9 @@ final class NativeYamlFileLoaderTest {
 
         assertThat(nativeFile.namespace())
                 .isEqualTo("assembly");
+
+        assertThat(nativeFile.title())
+                .isEqualTo("release-package");
 
         assertThat(nativeFile.goal())
                 .isEqualTo("single");

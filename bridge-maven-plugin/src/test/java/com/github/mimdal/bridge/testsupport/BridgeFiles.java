@@ -26,7 +26,7 @@ public final class BridgeFiles {
                         "org.apache.maven.plugins",
                         "maven-assembly-plugin",
                         "3.7.1",
-                        true,
+                        enabled,
                         "single",
                         "package"
                 ),
@@ -50,11 +50,14 @@ public final class BridgeFiles {
         return new BridgeFile(
                 path,
                 plugin,
-                enabled,
+                false,
                 tags,
                 targets,
                 overlays,
-                metadata
+                metadata,
+                "release-package",
+                "maven-assembly-plugin",
+                "30"
         );
     }
 }

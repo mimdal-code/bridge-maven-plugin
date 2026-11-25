@@ -1,6 +1,5 @@
 package com.github.mimdal.bridge.bridgefile;
 
-import com.github.mimdal.bridge.error.BridgeException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -22,49 +21,49 @@ final class BridgeFileLoaderTest {
         Path file = tempDir.resolve("assembly.yaml");
 
         Files.writeString(file, """
-            plugin:
-              groupId: org.apache.maven.plugins
-              artifactId: maven-assembly-plugin
-              version: 3.7.1
-              enabled: true
-              goal: single
-              phase: package
-
-            debug: false
-
-            target:
-              configuration:
-                descriptorRef:
-                  - jar-with-dependencies
-            """);
+                maven-assembly-plugin:
+                  groupId: org.apache.maven.plugins
+                  version: 3.7.1
+                  title: release-package
+                  goal: single
+                  phase: package
+                  order: 30
+                  enabled: true
+                  tags:
+                    - fast
+                    - local
+                  target:
+                    descriptor:
+                      descriptorRef: jar-with-dependencies
+                """);
 
         BridgeFileLoader loader = new BridgeFileLoader();
+
         List<BridgeFile> files = loader.load(tempDir);
 
         assertThat(files).hasSize(1);
 
         BridgeFile bridgeFile = files.getFirst();
 
+        assertThat(bridgeFile.title()).isEqualTo("release-package");
+        assertThat(bridgeFile.namespace()).isEqualTo("maven-assembly-plugin");
+        assertThat(bridgeFile.order()).isEqualTo("30");
+        assertThat(bridgeFile.tags()).containsExactly("fast", "local");
+
         assertThat(bridgeFile.plugin().groupId())
                 .isEqualTo("org.apache.maven.plugins");
-
         assertThat(bridgeFile.plugin().artifactId())
                 .isEqualTo("maven-assembly-plugin");
-
         assertThat(bridgeFile.plugin().version())
                 .isEqualTo("3.7.1");
-
         assertThat(bridgeFile.plugin().goal())
                 .isEqualTo("single");
-
         assertThat(bridgeFile.plugin().phase())
                 .isEqualTo("package");
+        assertThat(bridgeFile.plugin().enabled()).isTrue();
 
-        assertThat(bridgeFile.plugin().enabled())
-                .isTrue();
-
-        assertThat(bridgeFile.debug())
-                .isFalse();
+        assertThat(bridgeFile.target())
+                .containsKey("descriptor");
     }
 
     @Test
@@ -72,16 +71,18 @@ final class BridgeFileLoaderTest {
         Path file = tempDir.resolve("invalid.yaml");
 
         Files.writeString(file, """
-            debug: false
-
-            target:
-              configuration: {}
-            """);
+                debug: false
+                
+                target:
+                  configuration: {}
+                """);
 
         BridgeFileLoader loader = new BridgeFileLoader();
 
         assertThatThrownBy(() -> loader.load(tempDir))
-                .isInstanceOf(BridgeException.class)
-                .hasMessageContaining("Missing required root 'plugin'");
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining(
+                        "Bridge file must contain exactly one root namespace"
+                );
     }
 }

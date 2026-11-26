@@ -2,193 +2,103 @@ package com.github.mimdal.bridge.mojo;
 
 import com.github.mimdal.bridge.bridgefile.BridgeFile;
 import com.github.mimdal.bridge.bridgefile.BridgeFileLoader;
-import com.github.mimdal.bridge.bridgefile.NativeYamlFile;
-import com.github.mimdal.bridge.bridgefile.NativeYamlFileLoader;
-import com.github.mimdal.bridge.ui.TerminalUi;
+import com.github.mimdal.bridge.bridgefile.PluginSection;
+import com.github.mimdal.bridge.log.BridgeLogger;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
-import org.apache.maven.plugin.MojoFailureException;
+import org.apache.maven.plugins.annotations.Component;
 import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
+import org.apache.maven.project.MavenProject;
 
 import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
 
 @Mojo(
         name = "list",
-        requiresProject = false,
         threadSafe = true
 )
-public final class ListMojo extends AbstractMojo {
+public class ListMojo extends AbstractMojo {
 
-    @Parameter(
-            defaultValue = "${project.basedir}/src/main/bridge",
-            property = "bridge.path",
-            required = true
-    )
-    private File bridgePath;
+    private static final String DEFAULT_BRIDGE_DIRECTORY = "src/main/bridge";
 
-    @Parameter(
-            property = "bridge.interactive",
-            defaultValue = "true"
-    )
-    private boolean interactive;
+    @Component
+    private MavenProject project;
 
-    private final BridgeFileLoader loader = new BridgeFileLoader();
-    private final NativeYamlFileLoader nativeLoader = new NativeYamlFileLoader();
+    @Parameter(property = "bridge.directory", defaultValue = DEFAULT_BRIDGE_DIRECTORY)
+    private String bridgeDirectory;
+
+    private final BridgeFileLoader bridgeFileLoader = new BridgeFileLoader();
 
     @Override
-    public void execute() throws MojoExecutionException, MojoFailureException {
-        List<BridgeFile> files;
-        List<NativeYamlFile> nativeFiles;
+    public void execute() throws MojoExecutionException {
+        BridgeLogger bridgeLogger = new BridgeLogger(getLog());
 
-        try {
-            files = loader.load(bridgePath.toPath());
-            nativeFiles = nativeLoader.load(bridgePath.toPath());
-        } catch (Exception e) {
-            throw new MojoFailureException(e.getMessage(), e);
-        }
+        File bridgeDir = new File(project.getBasedir(), bridgeDirectory);
 
-        try (TerminalUi ui = new TerminalUi(isBatchMode())) {
-            if (ui.interactive()) {
-                showInteractive(ui, files, nativeFiles);
-                return;
-            }
-
-            showPlain(files, nativeFiles);
-        }
-    }
-
-    private void showInteractive(
-            TerminalUi ui,
-            List<BridgeFile> files,
-            List<NativeYamlFile> nativeFiles
-    ) {
-        ui.clear();
-        ui.title("bridge");
-
-        ui.muted("Bridge path: " + bridgePath);
-        ui.muted("Generic bridge files: " + files.size());
-        ui.muted("Native bridge files: " + nativeFiles.size());
-        ui.println("");
-
-        List<String> options = new ArrayList<>();
-
-        files.forEach(file -> options.add(
-                "generic  "
-                        + file.path().getFileName()
-                        + "  "
-                        + file.plugin().groupId() + ":"
-                        + file.plugin().artifactId()
-        ));
-
-        nativeFiles.forEach(file -> options.add(
-                "native   "
-                        + file.path().getFileName()
-                        + "  "
-                        + file.namespace()
-        ));
-
-        if (options.isEmpty()) {
-            ui.warning("No bridge files found.");
+        if (!bridgeDir.exists() || !bridgeDir.isDirectory()) {
+            getLog().info("No Bridge directory found: " + bridgeDir.getPath());
             return;
         }
 
-        int selection = ui.select("Select bridge file", options);
+        List<BridgeFile> bridgeFiles = bridgeFileLoader.load(bridgeDir.toPath());
 
-        if (selection < 0) {
-            return;
-        }
+        long start = System.currentTimeMillis();
 
-        ui.println("");
+        bridgeLogger.reportStarted("list", bridgeFiles.size());
 
-        if (selection < files.size()) {
-            showGeneric(ui, files.get(selection));
-            return;
-        }
+        String report = buildListReport(bridgeFiles);
 
-        showNative(ui, nativeFiles.get(selection - files.size()));
-    }
-
-    private void showGeneric(TerminalUi ui, BridgeFile file) {
-        ui.title("Generic bridge file");
-
-        ui.println("File: " + file.path());
-        ui.println(
-                "Target: "
-                        + file.plugin().groupId() + ":"
-                        + file.plugin().artifactId() + ":"
-                        + file.plugin().version() + ":"
-                        + file.plugin().goal()
+        bridgeLogger.reportCompleted(
+                "list",
+                System.currentTimeMillis() - start,
+                report
         );
-        ui.println("Phase: " + file.plugin().phase());
-        ui.println("Tags: " + String.join(", ", file.tags()));
-
-        if (file.plugin().enabled()) {
-            ui.success("Enabled");
-        } else {
-            ui.warning("Disabled");
-        }
-
-        ui.waitForEnter();
     }
 
-    private void showNative(TerminalUi ui, NativeYamlFile file) {
-        ui.title("Native bridge file");
-
-        ui.println("File: " + file.path());
-        ui.println("Namespace: " + file.namespace());
-        ui.println("Goal: " + file.goal());
-        ui.println("Phase: " + file.phase());
-        ui.println("Tags: " + String.join(", ", file.tags()));
-
-        if (file.enabled()) {
-            ui.success("Enabled");
-        } else {
-            ui.warning("Disabled");
+    private String buildListReport(List<BridgeFile> bridgeFiles) {
+        if (bridgeFiles.isEmpty()) {
+            return "No Bridge targets found";
         }
 
-        ui.waitForEnter();
+        StringBuilder report = new StringBuilder();
+        report.append("Bridge targets:\n");
+
+        for (int index = 0; index < bridgeFiles.size(); index++) {
+            BridgeFile bridgeFile = bridgeFiles.get(index);
+
+            report.append(index + 1)
+                    .append(". ")
+                    .append(describeTarget(bridgeFile));
+
+            if (index < bridgeFiles.size() - 1) {
+                report.append('\n');
+            }
+        }
+
+        return report.toString();
     }
 
-    private void showPlain(
-            List<BridgeFile> files,
-            List<NativeYamlFile> nativeFiles
-    ) {
-        getLog().info("Bridge path: " + bridgePath);
-        getLog().info("Generic bridge files: " + files.size());
-        getLog().info("Native bridge files: " + nativeFiles.size());
+    private String describeTarget(BridgeFile bridgeFile) {
+        PluginSection plugin = bridgeFile.plugin();
 
-        for (BridgeFile file : files) {
-            getLog().info("");
-            getLog().info("File: " + file.path());
-            getLog().info("Type: generic");
-            getLog().info(
-                    "Target: "
-                            + file.plugin().groupId() + ":"
-                            + file.plugin().artifactId() + ":"
-                            + file.plugin().version() + ":"
-                            + file.plugin().goal()
-            );
-            getLog().info("Phase: " + file.plugin().phase());
-            getLog().info("Enabled: " + file.plugin().enabled());
-            getLog().info("Tags: " + String.join(", ", file.tags()));
-        }
-
-        for (NativeYamlFile file : nativeFiles) {
-            getLog().info("");
-            getLog().info("File: " + file.path());
-            getLog().info("Type: native");
-            getLog().info("Namespace: " + file.namespace());
-            getLog().info("Goal: " + file.goal());
-            getLog().info("Phase: " + file.phase());
-            getLog().info("Enabled: " + file.enabled());
-            getLog().info("Tags: " + String.join(", ", file.tags()));
-        }
+        return bridgeFile.title()
+                + " | " + plugin.artifactId()
+                + ":" + plugin.version()
+                + ":" + plugin.goal()
+                + " | phase=" + plugin.phase()
+                + " | order=" + orderOf(bridgeFile)
+                + " | " + (plugin.enabled() ? "enabled" : "disabled")
+                + " | tags=" + String.join(",", bridgeFile.tags());
     }
 
-    private boolean isBatchMode() {
-        return System.getProperty("maven.batch.mode", "false").equals("true");
+    private String orderOf(BridgeFile bridgeFile) {
+        String order = bridgeFile.order();
+
+        if (order == null || order.isBlank()) {
+            return "0";
+        }
+
+        return order;
     }
 }

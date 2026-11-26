@@ -3,6 +3,8 @@ package com.github.mimdal.bridge.mojo;
 import com.github.mimdal.bridge.bridgefile.BridgeFile;
 import com.github.mimdal.bridge.bridgefile.BridgeFileLoader;
 import com.github.mimdal.bridge.bridgefile.PluginSection;
+import com.github.mimdal.bridge.log.BridgeExecutionResult;
+import com.github.mimdal.bridge.log.BridgeLogger;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.model.Plugin;
 import org.apache.maven.model.PluginExecution;
@@ -15,9 +17,14 @@ import org.apache.maven.plugins.annotations.Mojo;
 import org.apache.maven.plugins.annotations.Parameter;
 import org.apache.maven.project.MavenProject;
 import org.codehaus.plexus.util.StringUtils;
+import org.twdata.maven.mojoexecutor.MojoExecutor;
 
 import java.io.File;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 
 import static org.twdata.maven.mojoexecutor.MojoExecutor.*;
 
@@ -46,8 +53,13 @@ public class RunMojo extends AbstractMojo {
 
     private final BridgeFileLoader bridgeFileLoader = new BridgeFileLoader();
 
+    private BridgeLogger bridgeLogger;
+    private final BridgeExecutionResult executionResult = new BridgeExecutionResult();
+
     @Override
     public void execute() throws MojoExecutionException {
+        bridgeLogger = new BridgeLogger(getLog());
+
         String executionPhase = currentPhase();
 
         if (StringUtils.isBlank(executionPhase)) {
@@ -65,6 +77,8 @@ public class RunMojo extends AbstractMojo {
 
         List<BridgeFile> bridgeFiles = bridgeFileLoader.load(bridgeDir.toPath());
 
+        bridgeLogger.targetsLoaded(bridgeFiles.size(), bridgeDir.getPath());
+
         List<BridgeFile> phaseTargets = bridgeFiles.stream()
                 .filter(bridgeFile -> executionPhase.equals(phaseOf(bridgeFile)))
                 .sorted(Comparator.comparing(RunMojo::orderOf))
@@ -75,73 +89,98 @@ public class RunMojo extends AbstractMojo {
             return;
         }
 
-        logTargets(executionPhase, phaseTargets);
+        bridgeLogger.runStarted(executionPhase, phaseTargets.size());
+
+        bridgeLogger.phaseTargetsSelected(
+                executionPhase,
+                targetDescriptions(phaseTargets)
+        );
+
+        long phaseStart = System.currentTimeMillis();
 
         for (BridgeFile bridgeFile : phaseTargets) {
             runBridgeFile(bridgeFile, executionPhase);
         }
+
+        bridgeLogger.runCompleted(
+                executionPhase,
+                executionResult.executed(),
+                executionResult.skipped(),
+                executionResult.failed(),
+                System.currentTimeMillis() - phaseStart
+        );
     }
 
     private void runBridgeFile(BridgeFile bridgeFile, String executionPhase)
             throws MojoExecutionException {
 
-        PluginSection plugin = bridgeFile.plugin();
-        String targetId = goalOf(bridgeFile) + ": " + bridgeFile.title();
+        String title = titleOf(bridgeFile);
 
         if (!enabledOf(bridgeFile)) {
-            getLog().info("Skipped bridge-" + executionPhase + " [" + targetId + "]: disabled");
+            bridgeLogger.targetSkipped(title, "disabled");
+            executionResult.incrementSkipped();
             return;
         }
 
-        getLog().info("Starting bridge-" + executionPhase + " [" + targetId + "]");
+        long targetStart = System.currentTimeMillis();
+
+        bridgeLogger.targetStarted(title);
 
         try {
-            executeMojo(
-                    plugin(
-                            groupId(plugin.groupId()),
-                            artifactId(plugin.artifactId()),
-                            version(plugin.version())
-                    ),
-                    goal(goalOf(bridgeFile)),
-                    configuration(toElements(bridgeFile.target())),
-                    executionEnvironment(
-                            project,
-                            session,
-                            pluginManager
-                    )
-            );
-        } catch (MojoExecutionException exception) {
-            throw new MojoExecutionException(
-                    "Unable to execute mojo: " + exception.getMessage(),
-                    exception
-            );
-        }
+            executeTarget(bridgeFile);
 
-        getLog().info("Completed bridge-" + executionPhase + " [" + targetId + "]");
+            bridgeLogger.targetCompleted(
+                    title,
+                    System.currentTimeMillis() - targetStart
+            );
+
+            executionResult.incrementExecuted();
+        } catch (MojoExecutionException exception) {
+            bridgeLogger.targetFailed(title, exception.getMessage());
+            executionResult.incrementFailed();
+            throw exception;
+        }
     }
 
-    private void logTargets(String executionPhase, List<BridgeFile> targets) {
-        getLog().info("Bridge targets for phase '" + executionPhase + "':");
+    private void executeTarget(BridgeFile bridgeFile) throws MojoExecutionException {
+        PluginSection plugin = bridgeFile.plugin();
 
-        int index = 1;
+        executeMojo(
+                plugin(
+                        groupId(plugin.groupId()),
+                        artifactId(plugin.artifactId()),
+                        version(plugin.version())
+                ),
+                goal(goalOf(bridgeFile)),
+                configuration(toElements(bridgeFile.target())),
+                executionEnvironment(
+                        project,
+                        session,
+                        pluginManager
+                )
+        );
+    }
+
+    private List<String> targetDescriptions(List<BridgeFile> targets) {
+        List<String> descriptions = new ArrayList<>();
 
         for (BridgeFile bridgeFile : targets) {
-            getLog().info(index++ + ". " + describeTarget(bridgeFile));
+            descriptions.add(describeTarget(bridgeFile));
         }
+
+        return descriptions;
     }
 
     private String describeTarget(BridgeFile bridgeFile) {
         PluginSection plugin = bridgeFile.plugin();
 
         return bridgeFile.title()
-                + " | plugin=" + plugin.groupId()
-                + ":" + plugin.artifactId()
+                + " | " + plugin.artifactId()
                 + ":" + plugin.version()
-                + " | goal=" + goalOf(bridgeFile)
-                + " | phase=" + phaseOf(bridgeFile)
+                + ":" + goalOf(bridgeFile)
                 + " | order=" + orderOf(bridgeFile)
-                + " | enabled=" + enabledOf(bridgeFile)
-                + " | tags=" + bridgeFile.tags();
+                + " | " + (enabledOf(bridgeFile) ? "enabled" : "disabled")
+                + " | tags=" + String.join(",", bridgeFile.tags());
     }
 
     private String currentPhase() {
@@ -167,6 +206,10 @@ public class RunMojo extends AbstractMojo {
         return bridgePlugin.getExecutions().stream()
                 .filter(execution -> executionId.equals(execution.getId()))
                 .findFirst();
+    }
+
+    private static String titleOf(BridgeFile bridgeFile) {
+        return bridgeFile.title();
     }
 
     private static String phaseOf(BridgeFile bridgeFile) {

@@ -5,7 +5,7 @@
 
   <groupId>com.github.mimdal</groupId>
   <artifactId>bridge-parent</artifactId>
-  <version>0.0.1</version>
+  <version>0.0.2-SNAPSHOT</version>
   <packaging>pom</packaging>
 
   <name>Bridge Parent</name>
@@ -46,7 +46,7 @@
       scm:git:https://github.com/mimdal-code/bridge-maven-plugin.git
     </developerConnection>
     <url>https://github.com/mimdal-code/bridge-maven-plugin</url>
-    <tag>bridge-parent-0.0.1</tag>
+    <tag>HEAD</tag>
   </scm>
 
   <properties>
